@@ -34,6 +34,7 @@ from dotenv import load_dotenv
 from anthropic import Anthropic
 
 from gae.retrieve import retrieve
+from gae.ground import check_grounding
 
 load_dotenv()
 
@@ -102,6 +103,7 @@ def main():
     ap.add_argument("--k", type=int, default=5, help="how many chunks to retrieve")
     ap.add_argument("--threshold", type=float, default=ABSTAIN_THRESHOLD,
                     help="abstain if top similarity is below this")
+    ap.add_argument("--no-verify", action="store_true", help="skip the groundedness check")
     args = ap.parse_args()
 
     text, hits, info = answer(args.question, args.k, args.threshold)
@@ -111,6 +113,22 @@ def main():
             if info["abstained"]
             else f"✅ Answered (top score {info['top_score']:.3f}) — LLM called")
     print(f"\n[{gate}]")
+
+    # --- Phase 5: verify the generated answer against its cited context ---
+    if info["called_llm"] and hits and not args.no_verify:
+        rep = check_grounding(text, hits)
+        print("\n=== Groundedness check ===")
+        print(f"claims: {rep['n_claims']} | citation coverage: {rep['citation_coverage']*100:.0f}% "
+              f"| grounded: {rep['groundedness']*100:.0f}%")
+        ungrounded = [c for c in rep["claims"] if not c["grounded"]]
+        if ungrounded:
+            print(f"\n⚠️  {len(ungrounded)} unsupported claim(s):")
+            for c in ungrounded:
+                cite = "".join(f"[{n}]" for n in c["cited"]) or "(uncited)"
+                print(f"  • ent={c['entailment']:.2f} {cite}: {c['claim'][:100]}…")
+        else:
+            print("✅ every claim is entailed by its cited context")
+
     if hits:
         print("\n=== Sources (reranked) ===")
         for i, h in enumerate(hits, 1):
