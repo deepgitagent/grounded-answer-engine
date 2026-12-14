@@ -4,3 +4,4 @@ __pycache__/
 *.db
 data/raw/
 data/
+eval/report.html
