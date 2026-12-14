@@ -1,0 +1,10 @@
+[
+  {"id": "q1", "type": "answerable", "question": "What is query decomposition and when is it used?"},
+  {"id": "q2", "type": "answerable", "question": "What is GraphRAG and when should you use it?"},
+  {"id": "q3", "type": "answerable", "question": "How do you defend against prompt injection in a RAG system?"},
+  {"id": "q4", "type": "answerable", "question": "What are the levels of guardrails?"},
+  {"id": "q5", "type": "answerable", "question": "What is a reranker in a RAG pipeline?"},
+  {"id": "q6", "type": "abstain", "question": "What is the capital of France?"},
+  {"id": "q7", "type": "abstain", "question": "What is a good recipe for pizza?"},
+  {"id": "q8", "type": "abstain", "question": "Who won the 2022 FIFA World Cup?"}
+]
