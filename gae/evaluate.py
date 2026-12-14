@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import json
+import sys
 from pathlib import Path
 
 from gae.answer import answer
@@ -144,6 +145,12 @@ def main():
     ap.add_argument("--golden", default=GOLDEN)
     ap.add_argument("--report", default=REPORT, help="HTML report output path")
     ap.add_argument("--k", type=int, default=4)
+    # --- regression gate: fail (exit 1) if metrics drop below thresholds ---
+    ap.add_argument("--gate", action="store_true", help="exit non-zero if below thresholds (for CI)")
+    ap.add_argument("--min-decision-acc", type=float, default=1.0,
+                    help="min answer/abstain accuracy (stable metric -> strict)")
+    ap.add_argument("--min-grounded", type=float, default=0.5,
+                    help="min avg groundedness (noisy metric -> lenient)")
     args = ap.parse_args()
 
     rows = run(args.golden, args.k)
@@ -151,6 +158,18 @@ def main():
     print_report(rows, s)
     write_html_report(rows, s, args.report, args.k)
     print(f"\nwrote report -> {args.report}")
+
+    if args.gate:
+        fails = []
+        if s["decision_acc"] < args.min_decision_acc:
+            fails.append(f"decision_acc {s['decision_acc']:.2f} < {args.min_decision_acc}")
+        if s["avg_grounded"] < args.min_grounded:
+            fails.append(f"avg_grounded {s['avg_grounded']:.2f} < {args.min_grounded}")
+        if fails:
+            print("GATE: ❌ FAIL — " + "; ".join(fails))
+            sys.exit(1)
+        print("GATE: ✅ PASS")
+        sys.exit(0)
 
 
 if __name__ == "__main__":

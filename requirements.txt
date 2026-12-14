@@ -1,0 +1,10 @@
+anthropic
+chromadb
+rank-bm25
+sentence-transformers
+python-docx
+pypdf
+python-dotenv
+sentencepiece
+streamlit
+pytest

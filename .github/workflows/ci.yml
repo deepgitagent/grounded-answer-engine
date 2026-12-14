@@ -1,0 +1,36 @@
+name: CI
+
+on: [push, pull_request]
+
+jobs:
+  # Fast, deterministic tests that need NO API key, NO models, and NO private data.
+  # These run on every push and are what "fails the build" on a regression.
+  fast-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install test deps
+        run: pip install pytest
+      - name: Run deterministic tests (guardrails, ingestion)
+        run: pytest -q tests/
+
+  # ---------------------------------------------------------------------------------
+  # The FULL LLM eval gate (`python -m gae.evaluate --gate`) is NOT run on every push:
+  #   - it needs ANTHROPIC_API_KEY (add as a repo Secret)  -> costs money per run
+  #   - it downloads embedding / rerank / NLI models        -> slow
+  #   - it needs a built Chroma index from a corpus          -> your notes are private
+  # Run it locally, or wire it as a nightly job with a small committed fixture corpus:
+  #
+  #   eval-gate:
+  #     runs-on: ubuntu-latest
+  #     steps:
+  #       - uses: actions/checkout@v4
+  #       - uses: actions/setup-python@v5
+  #         with: { python-version: "3.13" }
+  #       - run: pip install -r requirements.txt
+  #       - run: python -m gae.ingest --raw tests/fixtures && python -m gae.index --build
+  #       - run: python -m gae.evaluate --gate --golden eval/golden_fixture.json
+  #         env: { ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }} }
