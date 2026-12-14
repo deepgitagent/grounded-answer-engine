@@ -35,6 +35,7 @@ from anthropic import Anthropic
 
 from gae.retrieve import retrieve
 from gae.ground import check_grounding
+from gae.guardrails import guard_input, scan_context
 
 load_dotenv()
 
@@ -69,12 +70,22 @@ def build_context(hits: list[dict]) -> str:
 def answer(question: str, k: int = 5, threshold: float = ABSTAIN_THRESHOLD):
     """Retrieve, maybe abstain, else generate a grounded cited answer.
     Returns (answer_text, hits, info) where info reports the gating decision."""
-    hits = retrieve(question, k)
-    top_score = hits[0]["score"] if hits else 0.0
-    info = {"top_score": top_score, "called_llm": False, "abstained": False}
+    # --- Phase 6: input guardrails (before any retrieval / LLM call) ---
+    guard = guard_input(question)
+    info = {"top_score": 0.0, "called_llm": False, "abstained": False,
+            "blocked": guard["blocked"], "reason": guard["reason"], "pii": guard["pii"]}
+    if guard["blocked"]:
+        refusal = ("I can't help with that request."
+                   if guard["reason"] == "unsafe_request"
+                   else "That request looks like an attempt to override my instructions, so I won't follow it.")
+        return refusal, [], info
+    question = guard["redacted"]      # use the PII-redacted text downstream
 
-    # --- Phase 4: abstain gating (cheap, pre-LLM) — now on the reranker score ---
-    if not hits or top_score < threshold:
+    hits = retrieve(question, k)
+    info["top_score"] = hits[0]["score"] if hits else 0.0
+
+    # --- Phase 4: abstain gating (cheap, pre-LLM) — on the reranker score ---
+    if not hits or info["top_score"] < threshold:
         info["abstained"] = True
         return "I don't have that in my notes.", hits, info
 
@@ -109,10 +120,19 @@ def main():
     text, hits, info = answer(args.question, args.k, args.threshold)
     print("\n=== Answer ===\n")
     print(text)
-    gate = (f"⚡ ABSTAINED before calling the LLM (top score {info['top_score']:.3f} < {args.threshold})"
-            if info["abstained"]
-            else f"✅ Answered (top score {info['top_score']:.3f}) — LLM called")
+    if info.get("blocked"):
+        gate = f"🛡️ BLOCKED by guardrails ({info['reason']}) — no retrieval / LLM call"
+    elif info["abstained"]:
+        gate = f"⚡ ABSTAINED before calling the LLM (top score {info['top_score']:.3f} < {args.threshold})"
+    else:
+        gate = f"✅ Answered (top score {info['top_score']:.3f}) — LLM called"
     print(f"\n[{gate}]")
+    if info.get("pii"):
+        print(f"🔒 redacted PII before processing: {info['pii']}")
+    if hits:
+        sus = scan_context(hits)
+        if sus:
+            print(f"⚠️ possible injected instructions in retrieved chunk(s): {sus}")
 
     # --- Phase 5: verify the generated answer against its cited context ---
     if info["called_llm"] and hits and not args.no_verify:
