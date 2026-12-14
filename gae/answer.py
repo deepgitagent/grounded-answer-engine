@@ -33,17 +33,17 @@ import os
 from dotenv import load_dotenv
 from anthropic import Anthropic
 
-from gae.index import search
+from gae.retrieve import retrieve
 
 load_dotenv()
 
 MODEL = "claude-sonnet-5"
 
-# If the best retrieved chunk is below this cosine similarity, the query is only at the
-# "noise floor" — nothing in the corpus is actually close — so we refuse WITHOUT calling
-# the LLM (saves cost + latency). You measured the gap: ~0.70 relevant vs ~0.40 noise.
-# AREA TO SOLVE FOR: calibrate this. Too high = refuses real questions; too low = answers junk.
-ABSTAIN_THRESHOLD = 0.45
+# Gate on the RERANKER score (0-1, sigmoid of the cross-encoder logit) — a cleaner relevance
+# signal than raw cosine. Below this, the corpus doesn't directly answer the question, so we
+# refuse WITHOUT calling the LLM (saves cost + latency). Observed: ~0.92 strong, ~0.11 weakly
+# covered, ~0.00 out-of-corpus. AREA TO SOLVE FOR: calibrate with a labeled question set.
+ABSTAIN_THRESHOLD = 0.10
 
 SYSTEM = (
     "You answer questions using ONLY the numbered context provided by the user. "
@@ -68,12 +68,12 @@ def build_context(hits: list[dict]) -> str:
 def answer(question: str, k: int = 5, threshold: float = ABSTAIN_THRESHOLD):
     """Retrieve, maybe abstain, else generate a grounded cited answer.
     Returns (answer_text, hits, info) where info reports the gating decision."""
-    hits = search(question, k)
-    top_sim = hits[0]["similarity"] if hits else 0.0
-    info = {"top_sim": top_sim, "called_llm": False, "abstained": False}
+    hits = retrieve(question, k)
+    top_score = hits[0]["score"] if hits else 0.0
+    info = {"top_score": top_score, "called_llm": False, "abstained": False}
 
-    # --- Phase 4: abstain gating (cheap, pre-LLM) ---
-    if not hits or top_sim < threshold:
+    # --- Phase 4: abstain gating (cheap, pre-LLM) — now on the reranker score ---
+    if not hits or top_score < threshold:
         info["abstained"] = True
         return "I don't have that in my notes.", hits, info
 
@@ -107,15 +107,15 @@ def main():
     text, hits, info = answer(args.question, args.k, args.threshold)
     print("\n=== Answer ===\n")
     print(text)
-    gate = (f"⚡ ABSTAINED before calling the LLM (top sim {info['top_sim']:.3f} < {args.threshold})"
+    gate = (f"⚡ ABSTAINED before calling the LLM (top score {info['top_score']:.3f} < {args.threshold})"
             if info["abstained"]
-            else f"✅ Answered (top sim {info['top_sim']:.3f}) — LLM called")
+            else f"✅ Answered (top score {info['top_score']:.3f}) — LLM called")
     print(f"\n[{gate}]")
     if hits:
-        print("\n=== Sources (retrieved) ===")
+        print("\n=== Sources (reranked) ===")
         for i, h in enumerate(hits, 1):
             m = h["meta"]
-            print(f"[{i}] sim={h['similarity']:.3f}  {m['title']} › {m['section'] or '—'}")
+            print(f"[{i}] score={h['score']:.3f}  {m['title']} › {m['section'] or '—'}")
 
 
 if __name__ == "__main__":
