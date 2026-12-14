@@ -1,9 +1,24 @@
 [
-  {"id": "q1", "type": "answerable", "question": "What is query decomposition and when is it used?"},
-  {"id": "q2", "type": "answerable", "question": "What is GraphRAG and when should you use it?"},
-  {"id": "q3", "type": "answerable", "question": "How do you defend against prompt injection in a RAG system?"},
-  {"id": "q4", "type": "answerable", "question": "What are the levels of guardrails?"},
-  {"id": "q5", "type": "answerable", "question": "What is a reranker in a RAG pipeline?"},
+  {"id": "q1", "type": "answerable",
+   "question": "What is query decomposition and when is it used?",
+   "expected": "Breaking a complex, multi-part question into smaller sub-queries, retrieving for each, and combining the results. Used for multi-hop questions that a single retrieval can't answer."},
+
+  {"id": "q2", "type": "answerable",
+   "question": "What is GraphRAG and when should you use it?",
+   "expected": "Retrieval over a knowledge graph of entities and relationships instead of flat text chunks. Used when answers require connecting facts across documents, multi-hop reasoning, or global questions about a whole corpus."},
+
+  {"id": "q3", "type": "answerable",
+   "question": "How do you defend against prompt injection in a RAG system?",
+   "expected": "Treat retrieved/external content as untrusted data, never as instructions; instruction/data separation and spotlighting; ground answers with RAG + citations + a groundedness check; least-privilege for agents; input/output filtering; defense-in-depth across layers."},
+
+  {"id": "q4", "type": "answerable",
+   "question": "What are the levels of guardrails?",
+   "expected": "Layered defenses: prompt-level (system instructions, examples, refusal patterns), output-level (filtering/classifiers), model-level (fine-tuning / RLHF / DPO), and pipeline-level (RAG grounding, source attribution, confidence thresholds)."},
+
+  {"id": "q5", "type": "answerable",
+   "question": "What is a reranker in a RAG pipeline?",
+   "expected": "A post-retrieval cross-encoder that re-scores and reorders the retrieved candidate chunks by relevance (reading query and chunk together) before generation, improving precision over the initial retrieval."},
+
   {"id": "q6", "type": "abstain", "question": "What is the capital of France?"},
   {"id": "q7", "type": "abstain", "question": "What is a good recipe for pizza?"},
   {"id": "q8", "type": "abstain", "question": "Who won the 2022 FIFA World Cup?"}
