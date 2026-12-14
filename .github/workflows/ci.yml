@@ -15,7 +15,7 @@ jobs:
       - name: Install test deps
         run: pip install pytest
       - name: Run deterministic tests (guardrails, ingestion)
-        run: pytest -q tests/
+        run: python -m pytest -q tests/
 
   # ---------------------------------------------------------------------------------
   # The FULL LLM eval gate (`python -m gae.evaluate --gate`) is NOT run on every push:
