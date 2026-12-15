@@ -66,13 +66,15 @@ def judge_correctness(question: str, expected: str, candidate: str) -> dict:
                                   system=JUDGE_SYSTEM, messages=[{"role": "user", "content": user}])
     raw = "".join(b.text for b in msg.content if getattr(b, "type", None) == "text").strip()
     raw = re.sub(r"^```(json)?|```$", "", raw, flags=re.M).strip()
+    reason = ""
     try:
         out = json.loads(raw)
         verdict = out.get("verdict", "incorrect")
+        reason = out.get("reason", "")
     except json.JSONDecodeError:
         verdict = "incorrect"
     score = {"correct": 1.0, "partial": 0.5, "incorrect": 0.0}.get(verdict, 0.0)
-    return {"verdict": verdict, "score": score}
+    return {"verdict": verdict, "score": score, "reason": reason}
 
 
 def run(golden_path: str = GOLDEN, k: int = 4):
@@ -84,19 +86,20 @@ def run(golden_path: str = GOLDEN, k: int = 4):
         decision_ok = (abstained == (g["type"] == "abstain"))
 
         grounded = coverage = correct = verdict = None
+        judge_reason = ""
         if not abstained and hits:
             rep = check_grounding(text, hits)
             grounded, coverage = rep["groundedness"], rep["citation_coverage"]
             if g.get("expected"):
                 j = judge_correctness(g["question"], g["expected"], text)
-                correct, verdict = j["score"], j["verdict"]
+                correct, verdict, judge_reason = j["score"], j["verdict"], j["reason"]
 
         rows.append({
             "id": g["id"], "type": g["type"], "question": g["question"],
             "decision": "ABSTAIN" if abstained else "ANSWER",
             "decision_ok": decision_ok, "top_score": info["top_score"],
             "grounded": grounded, "coverage": coverage,
-            "correct": correct, "verdict": verdict,
+            "correct": correct, "verdict": verdict, "judge_reason": judge_reason,
         })
     return rows
 
@@ -150,6 +153,11 @@ def print_report(rows: list[dict], s: dict):
     print("=" * 100)
     for i in s["issues"]:
         print(f"  ⚠ {i}")
+    judged = [r for r in rows if r["verdict"]]
+    if judged:
+        print("\n  Judge notes (LLM-as-judge reasoning):")
+        for r in judged:
+            print(f"   {_vshort(r['correct'])} {r['id']} [{r['verdict']}]: {r['judge_reason'][:85]}")
 
 
 def write_html_report(rows: list[dict], s: dict, path: str, k: int):
@@ -163,11 +171,16 @@ def write_html_report(rows: list[dict], s: dict, path: str, k: int):
     for r in rows:
         ok = '<span class="good">✓</span>' if r["decision_ok"] else '<span class="bad">✗</span>'
         corr = "-" if r["correct"] is None else _VSYM[r["correct"]]
+        reason_esc = (r["judge_reason"] or "").replace('"', "'")   # safe for the title attr
         trs += (f"<tr><td>{r['id']}</td><td>{r['type']}</td><td>{r['decision']}</td><td>{ok}</td>"
                 f"<td>{r['top_score']:.2f}</td><td class='{gcls(r['grounded'])}'>{_pct(r['grounded'])}</td>"
-                f"<td>{_pct(r['coverage'])}</td><td class='{vcls(r['correct'])}'>{corr}</td>"
+                f"<td>{_pct(r['coverage'])}</td>"
+                f"<td class='{vcls(r['correct'])}' title=\"{reason_esc}\">{corr}</td>"
                 f"<td class='q'>{r['question']}</td></tr>")
     issues_html = "".join(f"<li>{i}</li>" for i in s["issues"]) or "<li>none 🎉</li>"
+    judge_html = "".join(
+        f"<li><b>{r['id']}</b> [{r['verdict']}] — {r['judge_reason']}</li>"
+        for r in rows if r["verdict"]) or "<li>no judged rows</li>"
     corr = "-" if s["avg_correct"] is None else f"{s['avg_correct']*100:.0f}%"
     html = f"""<!doctype html><meta charset="utf-8">
 <title>Grounded Answer Engine — Eval Report</title>
@@ -180,7 +193,8 @@ def write_html_report(rows: list[dict], s: dict, path: str, k: int):
  table{{border-collapse:collapse;width:100%;margin-top:1rem}}
  th,td{{border-bottom:1px solid #30363d;padding:.45rem .6rem;text-align:left}}
  th{{color:#8b98a9;font-weight:600}} td.q{{color:#b9c4d0}}
- .good{{color:#3fb950}} .warn{{color:#d29922}} .bad{{color:#f85149}} ul{{color:#d29922}}
+ .good{{color:#3fb950}} .warn{{color:#d29922}} .bad{{color:#f85149}}
+ ul.flagged{{color:#d29922}} ul.notes{{color:#b9c4d0}} td[title]{{cursor:help}}
 </style>
 <h1>Grounded Answer Engine — Eval Report</h1>
 <div class="sub">{_dt.datetime.now():%Y-%m-%d %H:%M} · {s['n']} questions · k={k}</div>
@@ -195,7 +209,9 @@ def write_html_report(rows: list[dict], s: dict, path: str, k: int):
 <tr><th>id</th><th>type</th><th>decision</th><th>ok</th><th>top</th><th>grounded</th><th>cite</th><th>correct</th><th>question</th></tr>
 {trs}
 </table>
-<h3>Flagged</h3><ul>{issues_html}</ul>
+<h3>Flagged</h3><ul class="flagged">{issues_html}</ul>
+<h3>Judge notes <span class="sub">(hover the ✓/~/✗ in the table too)</span></h3>
+<ul class="notes">{judge_html}</ul>
 """
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(html, encoding="utf-8")
