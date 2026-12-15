@@ -5,3 +5,4 @@ __pycache__/
 data/raw/
 data/
 eval/report.html
+.DS_Store
