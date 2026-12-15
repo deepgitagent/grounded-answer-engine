@@ -41,8 +41,8 @@ import uuid
 from pathlib import Path
 
 # ---- tunable knobs (your "areas to solve for") --------------------------------------
-TARGET_CHARS = 2400     # aim for ~this many chars per chunk (~600 tokens)
-OVERLAP_CHARS = 250     # carry ~this many trailing chars (whole sentences) into the next chunk
+TARGET_CHARS = 1800     # aim for ~this many chars per chunk (~600 tokens)
+OVERLAP_CHARS = 300     # carry ~this many trailing chars (whole sentences) into the next chunk
 MIN_CHUNK_CHARS = 120   # drop trailing scraps smaller than this (tune for your corpus)
 
 SUPPORTED = {".md", ".txt", ".markdown", ".docx", ".pdf"}
