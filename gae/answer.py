@@ -67,27 +67,38 @@ def build_context(hits: list[dict]) -> str:
     return "\n\n".join(blocks)
 
 
-def answer(question: str, k: int = 5, threshold: float = ABSTAIN_THRESHOLD):
+def answer(question: str, k: int = 5, threshold: float = ABSTAIN_THRESHOLD, trace: dict = None):
     """Retrieve, maybe abstain, else generate a grounded cited answer.
-    Returns (answer_text, hits, info) where info reports the gating decision."""
+    Returns (answer_text, hits, info). If `trace` is a dict, each stage records into it."""
     # --- Phase 6: input guardrails (before any retrieval / LLM call) ---
     guard = guard_input(question)
     info = {"top_score": 0.0, "called_llm": False, "abstained": False,
             "blocked": guard["blocked"], "reason": guard["reason"], "pii": guard["pii"]}
+    if trace is not None:
+        trace["guard"] = {"blocked": guard["blocked"], "reason": guard["reason"], "pii": guard["pii"]}
     if guard["blocked"]:
+        if trace is not None:
+            trace["gate"] = {"decision": "blocked"}
         refusal = ("I can't help with that request."
                    if guard["reason"] == "unsafe_request"
                    else "That request looks like an attempt to override my instructions, so I won't follow it.")
         return refusal, [], info
     question = guard["redacted"]      # use the PII-redacted text downstream
 
-    hits = retrieve(question, k)
+    retr = {} if trace is not None else None
+    hits = retrieve(question, k, trace=retr)
+    if trace is not None:
+        trace["retrieval"] = retr
     info["top_score"] = hits[0]["score"] if hits else 0.0
 
     # --- Phase 4: abstain gating (cheap, pre-LLM) — on the reranker score ---
     if not hits or info["top_score"] < threshold:
         info["abstained"] = True
+        if trace is not None:
+            trace["gate"] = {"top_score": info["top_score"], "threshold": threshold, "decision": "abstain"}
         return "I don't have that in my notes.", hits, info
+    if trace is not None:
+        trace["gate"] = {"top_score": info["top_score"], "threshold": threshold, "decision": "answer"}
 
     context = build_context(hits)
     user = (
@@ -105,7 +116,43 @@ def answer(question: str, k: int = 5, threshold: float = ABSTAIN_THRESHOLD):
     # a response can contain multiple blocks (e.g. thinking + text) — join the text ones
     text = "".join(b.text for b in msg.content if getattr(b, "type", None) == "text")
     info["called_llm"] = True
+    if trace is not None:
+        trace["llm"] = {"called": True, "model": MODEL}
     return text, hits, info
+
+
+def print_trace(trace: dict):
+    """Pretty-print one query's full pipeline trace (for --trace)."""
+    print("\n──────────────── PIPELINE TRACE ────────────────")
+    g = trace.get("guard", {})
+    print(f"1. Guardrails    : blocked={g.get('blocked')}  reason={g.get('reason')}  pii={g.get('pii')}")
+    if trace.get("gate", {}).get("decision") == "blocked":
+        print("   → blocked by guardrails; pipeline stopped.")
+        return
+    r = trace.get("retrieval", {})
+    cands = r.get("candidates", [])
+    print(f"2. Retrieval     : dense {r.get('n_dense')} ∪ bm25 {r.get('n_bm25')} "
+          f"→ {r.get('n_union')} candidates → reranked top {len(cands)}")
+    print(f"   {'#':<2} {'rerank':>6} {'dense':>5} {'bm25':>5}  source")
+    for c in cands:
+        dr = "-" if c["dense_rank"] is None else c["dense_rank"]
+        br = "-" if c["bm25_rank"] is None else c["bm25_rank"]
+        print(f"   {c['rank']:<2} {c['rerank']:>6.3f} {str(dr):>5} {str(br):>5}  "
+              f"{c['title'][:36]} › {(c['section'] or '—')[:22]}")
+    gate = trace.get("gate", {})
+    print(f"3. Abstain gate  : top={gate.get('top_score', 0):.3f} vs threshold "
+          f"{gate.get('threshold')} → {gate.get('decision').upper()}")
+    llm = trace.get("llm", {})
+    print(f"4. LLM           : called={llm.get('called', False)}  model={llm.get('model', '-')}")
+    gr = trace.get("grounding")
+    if gr:
+        print(f"5. Groundedness  : {gr['groundedness']*100:.0f}% grounded · "
+              f"{gr['citation_coverage']*100:.0f}% cited · {gr['n_claims']} claims")
+        for c in gr["claims"]:
+            flag = "✓" if c["grounded"] else "✗"
+            cite = "".join(f"[{n}]" for n in c["cited"]) or "(uncited)"
+            print(f"   {flag} ent={c['entailment']:.2f} {cite:10} {c['claim'][:58]}")
+    print("─────────────────────────────────────────────────")
 
 
 def main():
@@ -115,9 +162,11 @@ def main():
     ap.add_argument("--threshold", type=float, default=ABSTAIN_THRESHOLD,
                     help="abstain if top similarity is below this")
     ap.add_argument("--no-verify", action="store_true", help="skip the groundedness check")
+    ap.add_argument("--trace", action="store_true", help="print the full pipeline trace for this query")
     args = ap.parse_args()
 
-    text, hits, info = answer(args.question, args.k, args.threshold)
+    trace = {} if args.trace else None
+    text, hits, info = answer(args.question, args.k, args.threshold, trace=trace)
     print("\n=== Answer ===\n")
     print(text)
     if info.get("blocked"):
@@ -137,6 +186,8 @@ def main():
     # --- Phase 5: verify the generated answer against its cited context ---
     if info["called_llm"] and hits and not args.no_verify:
         rep = check_grounding(text, hits)
+        if trace is not None:
+            trace["grounding"] = rep
         print("\n=== Groundedness check ===")
         print(f"claims: {rep['n_claims']} | citation coverage: {rep['citation_coverage']*100:.0f}% "
               f"| grounded: {rep['groundedness']*100:.0f}%")
@@ -154,6 +205,9 @@ def main():
         for i, h in enumerate(hits, 1):
             m = h["meta"]
             print(f"[{i}] score={h['score']:.3f}  {m['title']} › {m['section'] or '—'}")
+
+    if trace is not None:
+        print_trace(trace)
 
 
 if __name__ == "__main__":

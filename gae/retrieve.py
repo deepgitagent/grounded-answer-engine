@@ -90,13 +90,16 @@ def _bm25_ids(query: str, n: int) -> list[str]:
     return [chunks[i]["id"] for i in top]
 
 
-def retrieve(query: str, k: int = 5, dense_n: int = DENSE_N, bm25_n: int = BM25_N) -> list[dict]:
+def retrieve(query: str, k: int = 5, dense_n: int = DENSE_N, bm25_n: int = BM25_N,
+             trace: dict = None) -> list[dict]:
     """Hybrid candidates (dense ∪ BM25) -> cross-encoder rerank -> top-k hits.
-    Each hit: {text, meta, score (0-1), rerank_logit}."""
+    Each hit: {id, text, meta, score (0-1), rerank_logit}.
+    If `trace` is a dict, it's filled with candidate provenance (dense/bm25 ranks)."""
     _, by_id = _load_chunks()
 
-    # union of candidate ids, de-duplicated, order preserved
-    cand_ids = list(dict.fromkeys(_dense_ids(query, dense_n) + _bm25_ids(query, bm25_n)))
+    dense_ids = _dense_ids(query, dense_n)
+    bm25_ids = _bm25_ids(query, bm25_n)
+    cand_ids = list(dict.fromkeys(dense_ids + bm25_ids))   # union, de-duplicated
     cands = [by_id[i] for i in cand_ids if i in by_id]
     if not cands:
         return []
@@ -107,12 +110,23 @@ def retrieve(query: str, k: int = 5, dense_n: int = DENSE_N, bm25_n: int = BM25_
     hits = []
     for c, logit in ranked:
         hits.append({
+            "id": c["id"],
             "text": c["text"],
             "meta": {"source": c["source"], "title": c["title"],
                      "section": c.get("section") or "", "position": c.get("position", 0)},
             "rerank_logit": float(logit),
             "score": 1 / (1 + math.exp(-float(logit))),   # sigmoid -> 0..1 relevance
         })
+
+    if trace is not None:
+        drank = {cid: i + 1 for i, cid in enumerate(dense_ids)}
+        brank = {cid: i + 1 for i, cid in enumerate(bm25_ids)}
+        trace["n_dense"], trace["n_bm25"], trace["n_union"] = len(dense_ids), len(bm25_ids), len(cand_ids)
+        trace["candidates"] = [{
+            "rank": r + 1, "rerank": h["score"],
+            "dense_rank": drank.get(h["id"]), "bm25_rank": brank.get(h["id"]),
+            "title": h["meta"]["title"], "section": h["meta"]["section"],
+        } for r, h in enumerate(hits)]
     return hits
 
 
